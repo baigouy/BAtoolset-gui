@@ -2124,11 +2124,19 @@ class Image2D(Rectangle2D):
             self._fit_page_sizes(shown, [a for a, _ in saved_lw], [t for t, _, _ in saved_fs])
         return {'lw': saved_lw, 'fs': saved_fs, 'size': size, 'positions': positions}
 
-    def _refresh_page_text_renderer(self):
+    # a plot already drawn waits this long without a new scale before it is redrawn on screen
+    PAGE_TEXT_REDRAW_DELAY_MS = 400
+
+    def _refresh_page_text_renderer(self, painter=None):
         """On screen too, a plot whose text is sized on the page is drawn with those sizes
         (it was drawn with the plot's own fonts: "change the font" changed the export
         only, the canvas stayed as it was, 2026-11-18). Redrawn when its scale or its
-        publication settings change; not during an export, which has its own renderer."""
+        publication settings change; not during an export, which has its own renderer.
+
+        *painter*: the on-screen painter. A plot already drawn is then redrawn once its
+        layout has settled: images dropped load one by one, each moved the layout, and a
+        plot typeset by LaTeX (~1 s a run) was redrawn after every image: the window lagged
+        (2026-11-23). Meanwhile the previous drawing is shown, scaled."""
         if not (getattr(self, 'publication_font_on_page', False) and getattr(self, 'publication_style', False)
                 and isinstance(getattr(self, 'img', None), plt.Figure)):
             return
@@ -2141,6 +2149,45 @@ class Image2D(Rectangle2D):
         renderer = getattr(self, 'renderer', None)
         if renderer is not None and getattr(renderer, '_pyf_page_key', None) == key:
             return
+        if renderer is not None and getattr(renderer, '_pyf_page_key', None) is not None \
+                and self._defer_page_text_redraw(painter, key):
+            return
+        self._redraw_page_text(key)
+
+    def _defer_page_text_redraw(self, painter, key):
+        """Redraw later, when no new layout came for PAGE_TEXT_REDRAW_DELAY_MS; True if deferred."""
+        if painter is not None and getattr(self, '_page_redraw_key', None) == key:
+            return True                              # already waiting for this layout
+        try:
+            from qtpy.QtCore import QTimer
+            from qtpy.QtWidgets import QWidget
+            device = painter.device() if painter is not None else None
+            if not isinstance(device, QWidget):
+                return False
+            import weakref
+            me, dev = weakref.ref(self), weakref.ref(device)
+        except Exception:
+            return False
+        gen = getattr(self, '_page_redraw_gen', 0) + 1
+        self._page_redraw_gen = gen              # a newer layout cancels this one
+        self._page_redraw_key = key
+
+        def later():
+            shape, widget = me(), dev()
+            if shape is None or getattr(shape, '_page_redraw_gen', None) != gen:
+                return
+            shape._page_redraw_key = None
+            shape._refresh_page_text_renderer()     # no painter: draws now (if still needed)
+            shape.invalidate_display_cache()
+            try:
+                if widget is not None:
+                    widget.update()
+            except RuntimeError:                     # the window was closed meanwhile
+                pass
+        QTimer.singleShot(self.PAGE_TEXT_REDRAW_DELAY_MS, later)
+        return True
+
+    def _redraw_page_text(self, key):
         try:
             buf = self._toBuffer(bufferType='svg', apply_publication=True)
             if buf is None:
@@ -2757,7 +2804,7 @@ class Image2D(Rectangle2D):
                             painter.drawImage(rotated_image_target, cropped_rotated_image, rotated_image_rect)
 
                 elif self.renderer is not None or isinstance(self.img, plt.Figure):
-                    self._refresh_page_text_renderer()
+                    self._refresh_page_text_renderer(None if check_antialiasing(painter) else painter)
                     if self.crop_left or self.crop_right or self.crop_top or self.crop_bottom or self.theta:
                         vector_target = self.getRect(all=True)
                     else:
@@ -3541,6 +3588,8 @@ painter.setRenderHints(Qt.SmoothPixmapTransform | Qt.HighQualityAntialiasing)
             del output_dict['_qimage_proxy'] # runtime-only downsampled display copy, never serialize
         except Exception:
             pass
+        for runtime in ('_page_redraw_gen', '_page_redraw_key'):   # a redraw waiting for the layout
+            output_dict.pop(runtime, None)
         if isinstance(self.img, QRectF):
             output_dict['template_rect']=self.img
         output_dict['LUTs']=str(self.LUTs)
