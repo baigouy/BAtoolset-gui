@@ -2187,8 +2187,14 @@ class Image2D(Rectangle2D):
         QTimer.singleShot(self.PAGE_TEXT_REDRAW_DELAY_MS, later)
         return True
 
+    # set by the host app: called with the panel when drawing its text on the page changed
+    # its size, so the row it is in can be packed again (else its gaps stay wrong until the
+    # user touches the row: images + tables dropped "To row", 2026-11-23)
+    page_size_changed = None
+
     def _redraw_page_text(self, key):
         try:
+            before = self.getRect(all=True)
             buf = self._toBuffer(bufferType='svg', apply_publication=True)
             if buf is None:
                 return
@@ -2196,6 +2202,11 @@ class Image2D(Rectangle2D):
             buf.close()
             new._pyf_page_key = key                 # on the renderer: never saved with the figure
             self.renderer = new
+            after = self.getRect(all=True)
+            notify = type(self).page_size_changed
+            if notify is not None and (abs(after.width() - before.width()) > 0.5
+                                       or abs(after.height() - before.height()) > 0.5):
+                notify(self)
         except Exception:
             traceback.print_exc()
 
