@@ -26,6 +26,14 @@ load_theme(settings_path=None, default='dark') -> str
 save_theme(name, settings_path=None) -> None
     Persist the theme name to a JSON file.  No-op when settings_path is None.
 
+tokens(palette=None) -> dict
+    Semantic colours (window, base, text, muted, border, accent...) read from
+    a QPalette, whatever set it.  Widgets hosted by several applications (the
+    qtpy_ai_sidecar chat panel) use them to match the host's theme.
+
+is_dark(palette=None), detect_system_theme(), mix(a, b, t), contrast(a, b)
+    Small helpers for the same purpose.
+
 Typical usage in an application
 ---------------------------------
     import os
@@ -597,6 +605,112 @@ def apply_theme(app: QApplication, name: str, *, font_size: int | None = None) -
         pal.setColor(CR.ToolTipBase,     QColor("#ffffff"))
         pal.setColor(CR.ToolTipText,     QColor("#4c4f69"))
     app.setPalette(pal)
+
+
+# ---------------------------------------------------------------------------
+# Semantic colour tokens read from a QPalette
+#
+# The palette is the contract between an application and the widgets it hosts
+# (the qtpy_ai_sidecar chat panel above all): whatever theme an application uses
+# (apply_theme above, its own palette, or the platform's), it sets the QApplication
+# palette, and a hosted widget builds its look from tokens(palette) so it matches.
+# An application styled by a stylesheet only should also set the palette roles
+# (Window, WindowText, Base, Text, Button, ButtonText, Highlight, HighlightedText).
+# ---------------------------------------------------------------------------
+
+def _hex(c: QColor) -> str:
+    return QColor(c).name()
+
+
+def mix(a, b, t: float) -> str:
+    """Colour *t* of the way from *a* to *b* (0 = a, 1 = b), as '#rrggbb'."""
+    a, b = QColor(a), QColor(b)
+    return QColor(round(a.red() + (b.red() - a.red()) * t),
+                  round(a.green() + (b.green() - a.green()) * t),
+                  round(a.blue() + (b.blue() - a.blue()) * t)).name()
+
+
+def luminance(colour) -> float:
+    """Relative luminance (WCAG), 0 = black, 1 = white."""
+    def channel(v):
+        v /= 255
+        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+    c = QColor(colour)
+    return 0.2126 * channel(c.red()) + 0.7152 * channel(c.green()) + 0.0722 * channel(c.blue())
+
+
+def contrast(a, b) -> float:
+    """WCAG contrast ratio between two colours (1 to 21)."""
+    la, lb = sorted((luminance(a), luminance(b)), reverse=True)
+    return (la + 0.05) / (lb + 0.05)
+
+
+def is_dark(palette: QPalette | None = None) -> bool:
+    """True when the palette's window colour is dark."""
+    if palette is None:
+        palette = QApplication.instance().palette()
+    return luminance(palette.color(QPalette.ColorRole.Window)) < 0.2
+
+
+def detect_system_theme() -> str:
+    """'dark' or 'light' from the OS colour scheme (Qt 6.5+), else from the palette."""
+    app = QApplication.instance()
+    try:
+        scheme = app.styleHints().colorScheme()
+        if scheme == Qt.ColorScheme.Dark:
+            return 'dark'
+        if scheme == Qt.ColorScheme.Light:
+            return 'light'
+    except AttributeError:
+        pass
+    return 'dark' if app is not None and is_dark(app.palette()) else 'light'
+
+
+# Status colours readable on a light and on a dark background.
+_STATUS = {
+    False: dict(success='#2e7d32', danger='#b3261e', warning='#a15c00', info='#3d7ab8',
+                purple='#9a5fb8', danger_bg='#fdecea', flash='#ffe9a8'),
+    True: dict(success='#81c995', danger='#f28b82', warning='#fbbc66', info='#8ab4f8',
+               purple='#d7aefb', danger_bg='#4a2b2b', flash='#6b5a1e'),
+}
+
+
+def tokens(palette: QPalette | None = None) -> dict:
+    """Semantic colours ('#rrggbb') of *palette* (default: the application's).
+
+    window, base, text, muted (secondary text), border, hover, accent (the
+    palette's Highlight), on_accent, accent_hover, accent_soft (a pale accent
+    surface: the user's bubble), disabled_bg, disabled_text, and status colours
+    success, danger, warning, info, purple, danger_bg, flash; dark (bool).
+    """
+    if palette is None:
+        palette = QApplication.instance().palette()
+    CR = QPalette.ColorRole
+    window = _hex(palette.color(CR.Window))
+    base = _hex(palette.color(CR.Base))
+    text = _hex(palette.color(CR.WindowText))
+    accent = _hex(palette.color(CR.Highlight))
+    on_accent = _hex(palette.color(CR.HighlightedText))
+    dark = luminance(window) < 0.2
+    # a Base equal to Window (some palettes) gives no card surface: lift it a little
+    if base == window:
+        base = mix(window, '#ffffff', 0.06 if dark else 0.6)
+    t = dict(
+        dark=dark, window=window, base=base, text=text,
+        muted=mix(text, window, 0.4),
+        border=mix(text, window, 0.75),
+        hover=mix(text, window, 0.9),
+        accent=accent, on_accent=on_accent,
+        accent_hover=mix(accent, '#ffffff' if dark else '#000000', 0.15),
+        accent_soft=mix(accent, base, 0.82 if dark else 0.86),
+        disabled_bg=mix(text, window, 0.85),
+        disabled_text=mix(text, window, 0.5),
+        # links and other accent-coloured text: the accent, pulled towards the text
+        # colour when it is too faint on the base (a dark blue on a dark theme)
+        link=accent if contrast(accent, base) >= 4.5 else mix(accent, text, 0.45),
+    )
+    t.update(_STATUS[dark])
+    return t
 
 
 def load_theme(settings_path: str | None = None, default: str = "dark") -> str:
