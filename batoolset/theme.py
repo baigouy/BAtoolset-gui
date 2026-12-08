@@ -2,9 +2,12 @@ from __future__ import annotations
 """
 Centralised theme management for all batoolset-based Qt applications.
 
-Two built-in themes (Catppuccin palette):
-  "dark"   – Catppuccin Mocha  [default]
-  "white"  – Catppuccin Latte
+Built-in themes:
+  "dark"     – Catppuccin Mocha  [default]  (full stylesheet)
+  "white"    – Catppuccin Latte             (full stylesheet)
+  "graphite" – grey dark, PyFigures' look   (Fusion + palette only)
+  "warm"     – cream paper and brown ink    (Fusion + palette only)
+  "default"  – the platform's own look
 
 Public API
 ----------
@@ -34,6 +37,13 @@ tokens(palette=None) -> dict
 is_dark(palette=None), detect_system_theme(), mix(a, b, t), contrast(a, b)
     Small helpers for the same purpose.
 
+follow_system_theme(app, dark='dark', light='default') -> SystemThemeFollower
+    Follow the OS light/dark mode (also on Qt 6.4, which cannot report it):
+    applies the matching theme now and on every change, emits changed(dark).
+
+Every new Qt application uses this module for its theme rather than its own
+stylesheet or palette code, so the apps and the widgets they host match.
+
 Typical usage in an application
 ---------------------------------
     import os
@@ -52,9 +62,11 @@ Typical usage in an application
 
 import json
 import os
+import subprocess
+import sys
 
-from qtpy.QtCore    import Qt
-from qtpy.QtGui     import QColor, QFont, QPainter, QPainterPath, QPalette
+from qtpy.QtCore    import QObject, Qt, QTimer, Signal
+from qtpy.QtGui     import QColor, QFont, QGuiApplication, QPainter, QPainterPath, QPalette
 from qtpy.QtWidgets import QApplication, QProxyStyle, QStyle
 
 # ---------------------------------------------------------------------------
@@ -508,6 +520,34 @@ _WHITE_COLORS: dict = {
 }
 
 # ---------------------------------------------------------------------------
+# Palette themes: Fusion + a QPalette, no big stylesheet (only the tooltip).
+# Widgets keep their own small stylesheets, so these suit applications with
+# many custom widgets (PyFigures). Role name -> colour; 'Disabled' holds the
+# disabled text colour.
+# ---------------------------------------------------------------------------
+
+PALETTE_THEMES: dict = {
+    # PyFigures' grey dark theme.
+    'graphite': dict(
+        Window='#2d2d2d', WindowText='#dcdcdc', Base='#1e1e1e', AlternateBase='#373737',
+        ToolTipBase='#282828', ToolTipText='#dcdcdc', Text='#dcdcdc', Button='#373737',
+        ButtonText='#dcdcdc', BrightText='#ff5050', Link='#5096ff', Highlight='#2a64be',
+        HighlightedText='#ffffff', PlaceholderText='#969696', Light='#4a4a4a',
+        Midlight='#404040', Dark='#323232', Mid='#1e1e1e', Shadow='#000000',
+        Disabled='#787878'),
+    # Cream paper and brown ink: the chat panel's first look, for a whole application.
+    'warm': dict(
+        Window='#f6efe5', WindowText='#3f342b', Base='#fffdf9', AlternateBase='#f4ece1',
+        ToolTipBase='#fffdf9', ToolTipText='#3f342b', Text='#3f342b', Button='#efe4d6',
+        ButtonText='#3f342b', BrightText='#b3261e', Link='#8f5530', Highlight='#9c5f38',
+        HighlightedText='#ffffff', PlaceholderText='#8a7a6a', Light='#fffdf9',
+        Midlight='#f4ece1', Dark='#ddd0bd', Mid='#c9b8a3', Shadow='#6b5a48',
+        Disabled='#a39584'),
+}
+
+_TOOLTIP_QSS = 'QToolTip {{ color: {fg}; background-color: {bg}; border: 1px solid {border}; }}'
+
+# ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
 
@@ -522,9 +562,22 @@ def painter_colors() -> dict:
     Use these values in QPainter-based widgets that cannot be reached by QSS.
     Falls back to white palette tokens for the 'default' theme.
     """
-    if _active == "dark":
+    if _active == "dark" or (_active in PALETTE_THEMES and theme_is_dark(_active)):
         return _DARK_COLORS
     return _WHITE_COLORS
+
+
+def theme_names() -> tuple:
+    """Every name apply_theme knows, besides 'default'."""
+    return ('dark', 'white') + tuple(PALETTE_THEMES)
+
+
+def theme_is_dark(name: str) -> bool:
+    """True for the dark themes ('dark' and the dark palette themes)."""
+    name = (name or '').lower()
+    if name in PALETTE_THEMES:
+        return luminance(PALETTE_THEMES[name]['Window']) < 0.2
+    return name == 'dark'
 
 
 def apply_theme(app: QApplication, name: str, *, font_size: int | None = None) -> None:
@@ -535,7 +588,8 @@ def apply_theme(app: QApplication, name: str, *, font_size: int | None = None) -
     app:
         The QApplication instance to style.
     name:
-        'dark', 'white', or 'default'.  'default' restores the platform
+        'dark', 'white' (Catppuccin stylesheets), a PALETTE_THEMES name
+        ('graphite', 'warm': Fusion + palette only), or 'default'.  'default' restores the platform
         appearance (clears QSS and resets the palette/style to what they were
         before the first call to apply_theme).  Any unrecognised value is
         treated as 'default'.
@@ -552,7 +606,7 @@ def apply_theme(app: QApplication, name: str, *, font_size: int | None = None) -
         _original_style_name = app.style().objectName()  # e.g. 'windowsvista'
 
     name_lc = name.lower() if name else 'default'
-    _active = name_lc if name_lc in ('dark', 'white') else 'default'
+    _active = name_lc if name_lc in theme_names() else 'default'
 
     # --- Default: restore platform appearance ---
     if _active == 'default':
@@ -560,9 +614,10 @@ def apply_theme(app: QApplication, name: str, *, font_size: int | None = None) -
         app.setPalette(_original_palette)
         if _proxy_style is not None:
             app.setStyle(_original_style_name)
+            _proxy_style = None     # Qt deleted it: the next theme makes a new one
         return
 
-    # --- Dark / White: apply Fusion + Catppuccin ---
+    # --- Dark / White / palette themes: Fusion + colours ---
     if _proxy_style is None:
         _proxy_style = _FusionArrowFix('Fusion')
         app.setStyle(_proxy_style)
@@ -572,10 +627,25 @@ def apply_theme(app: QApplication, name: str, *, font_size: int | None = None) -
         f.setPixelSize(font_size)
         app.setFont(f)
 
+    if _active in PALETTE_THEMES:
+        colours = PALETTE_THEMES[_active]
+        pal = QPalette(_original_palette)
+        for role, colour in colours.items():
+            if role != 'Disabled':
+                pal.setColor(getattr(QPalette.ColorRole, role), QColor(colour))
+        for role in (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text,
+                     QPalette.ColorRole.ButtonText):
+            pal.setColor(QPalette.ColorGroup.Disabled, role, QColor(colours['Disabled']))
+        app.setPalette(pal)
+        app.setStyleSheet(_TOOLTIP_QSS.format(fg=colours['ToolTipText'], bg=colours['ToolTipBase'],
+                                              border=mix(colours['ToolTipText'],
+                                                         colours['ToolTipBase'], 0.7)))
+        return
+
     app.setStyleSheet(DARK_QSS if _active == 'dark' else WHITE_QSS)
 
     CR  = QPalette.ColorRole
-    pal = app.palette()
+    pal = QPalette(_original_palette)   # no role left over from the previous theme
     if _active == 'dark':
         pal.setColor(CR.Window,          QColor("#1e1e2e"))
         pal.setColor(CR.WindowText,      QColor("#cdd6f4"))
@@ -652,18 +722,91 @@ def is_dark(palette: QPalette | None = None) -> bool:
     return luminance(palette.color(QPalette.ColorRole.Window)) < 0.2
 
 
-def detect_system_theme() -> str:
-    """'dark' or 'light' from the OS colour scheme (Qt 6.5+), else from the palette."""
-    app = QApplication.instance()
+def system_is_dark() -> bool | None:
+    """True/False when the OS says it uses dark mode, None when unknown.
+
+    Qt 6.5+ reports the colour scheme itself; older Qt (6.4) does not, so on
+    Windows the registry is read and on Linux the GNOME setting.
+    """
     try:
-        scheme = app.styleHints().colorScheme()
+        scheme = QGuiApplication.styleHints().colorScheme()
         if scheme == Qt.ColorScheme.Dark:
-            return 'dark'
+            return True
         if scheme == Qt.ColorScheme.Light:
-            return 'light'
+            return False
     except AttributeError:
         pass
+    if os.name == 'nt':
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                r'Software\Microsoft\Windows\CurrentVersion\Themes\Personalize') as key:
+                return winreg.QueryValueEx(key, 'AppsUseLightTheme')[0] == 0
+        except OSError:
+            return None
+    if sys.platform.startswith('linux'):
+        try:
+            out = subprocess.run(['gsettings', 'get', 'org.gnome.desktop.interface', 'color-scheme'],
+                                 capture_output=True, text=True, timeout=2).stdout
+            if 'dark' in out:
+                return True
+            if 'default' in out or 'light' in out:
+                return False
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return None
+
+
+def detect_system_theme() -> str:
+    """'dark' or 'light' from the OS colour scheme, else from the palette."""
+    dark = system_is_dark()
+    if dark is not None:
+        return 'dark' if dark else 'light'
+    app = QApplication.instance()
     return 'dark' if app is not None and is_dark(app.palette()) else 'light'
+
+
+class SystemThemeFollower(QObject):
+    """Applies *dark* or *light* (theme names for apply_theme) to follow the OS.
+
+    Applies the right theme at once and again whenever the OS setting changes:
+    on Qt 6.5+ through the colorSchemeChanged signal, before that by looking
+    every few seconds. Emits changed(dark) after each switch.
+    """
+
+    changed = Signal(bool)
+
+    def __init__(self, app: QApplication, dark: str = 'dark', light: str = 'default',
+                 poll_ms: int = 5000):
+        super().__init__(app)
+        self.app, self.dark_theme, self.light_theme = app, dark, light
+        self.dark: bool | None = None
+        hints = QGuiApplication.styleHints()
+        self.timer = None
+        if hasattr(hints, 'colorSchemeChanged'):
+            hints.colorSchemeChanged.connect(lambda *_: self.apply())
+        elif poll_ms:
+            self.timer = QTimer(self)
+            self.timer.timeout.connect(self.apply)
+            self.timer.start(poll_ms)
+        self.apply()
+
+    def is_dark(self) -> bool:
+        return is_dark(self.app.palette())
+
+    def apply(self) -> None:
+        dark = bool(system_is_dark())
+        if dark == self.dark:
+            return
+        self.dark = dark
+        apply_theme(self.app, self.dark_theme if dark else self.light_theme)
+        self.changed.emit(self.is_dark())
+
+
+def follow_system_theme(app: QApplication, dark: str = 'dark',
+                        light: str = 'default') -> SystemThemeFollower:
+    """Keep *app* in the theme matching the OS light/dark mode (see SystemThemeFollower)."""
+    return SystemThemeFollower(app, dark, light)
 
 
 # Status colours readable on a light and on a dark background.

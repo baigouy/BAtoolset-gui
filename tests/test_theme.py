@@ -103,12 +103,69 @@ def test_detect_system_theme_says_light_or_dark(qapp):
     assert theme.detect_system_theme() in ('light', 'dark')
 
 
+# --- palette themes (graphite, warm): everything a widget draws stays readable -----------
+
+@pytest.mark.parametrize('name', list(theme.PALETTE_THEMES))
+def test_palette_themes_are_readable(clean_theme, name):
+    app = clean_theme
+    theme.apply_theme(app, name)
+    assert theme.current_theme() == name
+    p = app.palette()
+
+    def c(role, group=QPalette.ColorGroup.Active):
+        return p.color(group, role).name()
+
+    assert c(CR.Window) == theme.PALETTE_THEMES[name]['Window']
+    for fg, bg, floor in ((CR.WindowText, CR.Window, 7), (CR.Text, CR.Base, 7),
+                          (CR.Text, CR.AlternateBase, 7), (CR.ButtonText, CR.Button, 7),
+                          (CR.HighlightedText, CR.Highlight, 4.5), (CR.ToolTipText, CR.ToolTipBase, 7),
+                          (CR.Link, CR.Base, 4.5), (CR.PlaceholderText, CR.Base, 3)):
+        assert theme.contrast(c(fg), c(bg)) >= floor, (fg, bg)
+    disabled = c(CR.Text, QPalette.ColorGroup.Disabled)
+    assert 2 <= theme.contrast(disabled, c(CR.Window)) < theme.contrast(c(CR.Text), c(CR.Window))
+    assert 'QToolTip' in app.styleSheet()
+    assert theme.is_dark() == theme.theme_is_dark(name)
+    assert (theme.painter_colors() is theme._DARK_COLORS) == theme.theme_is_dark(name)
+
+
+def test_a_theme_after_the_platform_look_is_drawn_by_fusion_again(clean_theme):
+    """'default' gives the style back to the platform (and Qt deletes the proxy): the next
+    theme must install a new one, or the native style draws the theme's colours badly."""
+    app = clean_theme
+    for name in ('dark', 'default', 'warm'):
+        theme.apply_theme(app, name)
+    sheet = app.styleSheet()
+    app.setStyleSheet('')               # app.style() is the stylesheet wrapper while one is set
+    try:
+        assert app.style() is theme._proxy_style
+    finally:
+        app.setStyleSheet(sheet)
+
+
+def test_switching_theme_leaves_nothing_of_the_previous_one(clean_theme):
+    app = clean_theme
+    theme.apply_theme(app, 'warm')
+    theme.apply_theme(app, 'dark')
+    assert app.palette().color(CR.Link) != QColor(theme.PALETTE_THEMES['warm']['Link'])
+    theme.apply_theme(app, 'default')
+    assert app.styleSheet() == ''
+
+
+def test_theme_names_and_darkness():
+    assert set(theme.theme_names()) == {'dark', 'white', 'graphite', 'warm'}
+    assert theme.theme_is_dark('graphite') and theme.theme_is_dark('dark')
+    assert not theme.theme_is_dark('warm') and not theme.theme_is_dark('white')
+    assert not theme.theme_is_dark('default')
+
+
 # --- tokens: what a hosted widget (the chat panel) builds its look from -------------------
 
 HOSTS = {
     'batoolset dark': ('dark', None),
     'batoolset white': ('white', None),
     'PyFigures dark': (None, _palette('#2d2d2d', '#dcdcdc', '#1e1e1e', '#2a64be')),
+    'batoolset graphite': ('graphite', None),
+    'batoolset warm': ('warm', None),
     'litsearch': (None, _palette('#f4f5f9', '#1f2430', '#ffffff', '#8199c9')),
     'DudeMail dark': (None, _palette('#202124', '#e8eaed', '#202124', '#8ab4f8', '#202124')),
     'DudeMail light': (None, _palette('#ffffff', '#202124', '#ffffff', '#1a73e8')),
