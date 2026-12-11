@@ -221,23 +221,23 @@ def rotate_image(image, angle, parent_painter=None, annotations=None,__DEBUG__=F
     transformation_for_image.rotate(angle)
     transformation_for_image.translate(-center.x(), -center.y())
 
-    # Map the initial rectangle to the rotated polygon
-    rotated_polygon = transformation_for_image.mapToPolygon(init_rect.toRect())
-    rotated_rect = QRectF(rotated_polygon.boundingRect())
-
-    # try:
-    #     print('rotated_rect', rotated_rect.size(), rotated_rect, 'angle', angle, 'init', init_rect)
-    # except:
-    #     print('rotated_rect', rotated_rect.size(), rotated_rect, 'angle', angle)
+    # the exact (float) bounding box: an integer QPolygon's boundingRect counts the last pixel
+    # twice, so every rotated image came out 1 px too wide and too tall, a transparent frame
+    # that showed as white space around a tiny image scaled up (12 x 9 px at 90 degrees ->
+    # 10 x 13 instead of 9 x 12; user, 2026-12-11)
+    rotated_rect = transformation_for_image.mapRect(init_rect)
+    rotated_w = max(1, math.ceil(rotated_rect.width() - 1e-6))      # 9.0000000001 (cos 90) -> 9
+    rotated_h = max(1, math.ceil(rotated_rect.height() - 1e-6))
+    rotated_rect = QRectF(0, 0, rotated_w, rotated_h)
 
     # Create a new QImage with the dimensions of the rotated rectangle
-    rotated_image = QImage(int(rotated_rect.width()), int(rotated_rect.height()), QImage.Format_ARGB32_Premultiplied)
+    rotated_image = QImage(rotated_w, rotated_h, QImage.Format_ARGB32_Premultiplied)
     rotated_image.fill(Qt.transparent)
 
     # Create a QPainter to draw the rotated image
     painter2 = QPainter(rotated_image)
     if parent_painter:
-        painter2.setRenderHint(parent_painter.renderHints())
+        painter2.setRenderHints(parent_painter.renderHints())   # all of them (setRenderHint takes one: TypeError on PyQt5)
     else:
         # print('removing antialisaing')
         # painter2.setRenderHint(QPainter.Antialiasing, False)

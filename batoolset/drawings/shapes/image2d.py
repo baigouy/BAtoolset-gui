@@ -10,6 +10,7 @@ from batoolset.pyqts.tools import check_antialiasing, copy_transform_without_rot
     copy_scale_and_translation_only, crop_image, get_shape_after_rotation_and_crop, tst_translation
 from batoolset.serializations.tools import create_objects_from_dict, object_to_xml
 from batoolset.matplolibs.tools import get_fig_rect, figure_renderer
+import math
 import os
 import traceback
 from batoolset.drawings.shapes.Position import groupby_position, Position
@@ -3433,9 +3434,11 @@ painter.setRenderHints(Qt.SmoothPixmapTransform | Qt.HighQualityAntialiasing)
                 if self.theta and not self.theta == 0:  # with that the rotation is ok but the position of the rect is not --> but with angle 0 it is --> can I correct for the translation
                     t = QTransform().translate(center.x(), center.y()).rotate(self.theta).translate(-center.x(),
                                                                                                     -center.y())  # .translate(center.x(), center.y())
-                    rotatedPolygon = t.mapToPolygon(rect_to_plot.toRect())  # Map the rectangle to a rotated polygon
-                    # Create a QRectF from the bounding rectangle of the rotated polygon
-                    rotatedRect = QRectF(rotatedPolygon.boundingRect())
+                    # exact float bounds, as rotate_image draws them: an integer polygon's
+                    # boundingRect was 1 px too wide and tall (white frame on tiny images, 2026-12-11)
+                    rotatedRect = t.mapRect(rect_to_plot)
+                    rotatedRect.setWidth(max(1, math.ceil(rotatedRect.width() - 1e-6)))
+                    rotatedRect.setHeight(max(1, math.ceil(rotatedRect.height() - 1e-6)))
                 else:
                     if self.crop_left:
                         rect_to_plot.setWidth(rect_to_plot.width() - self.crop_left)
@@ -3489,9 +3492,11 @@ painter.setRenderHints(Qt.SmoothPixmapTransform | Qt.HighQualityAntialiasing)
             if self.theta:
                 t = QTransform().translate(center.x(), center.y()).rotate(self.theta).translate(-center.x(),
                                                                                                 -center.y())
-                rotatedPolygon = t.mapToPolygon(rect_to_plot.toRect())  # Map the rectangle to a rotated polygon
-                # Create a QRectF from the bounding rectangle of the rotated polygon
-                rotatedRect = QRectF(rotatedPolygon.boundingRect())
+                # exact float bounds, the size rotate_image draws (the row packer reads this
+                # one: an integer polygon added 1 px, 2026-12-11)
+                rotatedRect = t.mapRect(rect_to_plot)
+                rotatedRect.setWidth(max(1, math.ceil(rotatedRect.width() - 1e-6)))
+                rotatedRect.setHeight(max(1, math.ceil(rotatedRect.height() - 1e-6)))
             if self.crop_left:
                 rotatedRect.setWidth(rotatedRect.width() - self.crop_left)
             if self.crop_right:
