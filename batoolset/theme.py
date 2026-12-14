@@ -11,9 +11,11 @@ Built-in themes:
 
 Public API
 ----------
-apply_theme(app, name, *, font_size=None)
+apply_theme(app, name, *, font_size=None, window_fixes=True)
     Apply a theme to a QApplication.  Pass font_size (px) to also set the
-    application font; omit to leave the font unchanged.
+    application font; omit to leave the font unchanged.  On Windows it also
+    installs batoolset.window_fixes (title bars follow the theme; windows keep
+    the right scale between screens with different scaling).
 
 current_theme() -> str
     Return the name of the currently active theme.
@@ -580,8 +582,28 @@ def theme_is_dark(name: str) -> bool:
     return name == 'dark'
 
 
-def apply_theme(app: QApplication, name: str, *, font_size: int | None = None) -> None:
+def apply_theme(app: QApplication, name: str, *, font_size: int | None = None,
+                window_fixes: bool = True) -> None:
     """Apply a theme to *app*.
+
+    On Windows this also installs, once, batoolset.window_fixes: the title
+    bars follow the theme (dark title bar on a dark theme) and windows keep
+    the right scale when dragged between screens with different scaling.
+    Pass window_fixes=False to leave them out.
+    """
+    _apply_theme(app, name, font_size=font_size)
+    if window_fixes:
+        try:
+            from batoolset.window_fixes import install_window_fixes, refresh_titlebars
+            install_window_fixes(app)
+            refresh_titlebars(app)      # a theme with the same palette as before
+        except Exception:               # never let a window fix break theming
+            import logging
+            logging.getLogger(__name__).debug('window fixes not installed', exc_info=True)
+
+
+def _apply_theme(app: QApplication, name: str, *, font_size: int | None = None) -> None:
+    """Apply a theme to *app* (apply_theme without the window fixes).
 
     Parameters
     ----------
