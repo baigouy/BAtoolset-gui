@@ -141,7 +141,8 @@ class ScreenDragFix(QtCore.QAbstractNativeEventFilter):
     def _widget(hwnd) -> Optional[QtWidgets.QWidget]:
         for widget in QtWidgets.QApplication.topLevelWidgets():
             # Only already-native windows: winId() on another would create one.
-            if widget.windowHandle() is not None and int(widget.winId()) == int(hwnd or 0):
+            handle = widget.windowHandle()      # not widget.winId(): see set_dark_titlebar
+            if handle is not None and int(handle.winId()) == int(hwnd or 0):
                 return widget
         return None
 
@@ -260,9 +261,13 @@ def set_dark_titlebar(widget, dark: bool) -> bool:
     if not _native_windows(QtWidgets.QApplication.instance()):
         return False
     try:
-        if widget.windowHandle() is None:
+        handle = widget.windowHandle()
+        if handle is None:
             return False
-        hwnd = int(widget.winId())
+        # Never widget.winId(): it marks the widget native for good (WA_NativeWindow). A widget
+        # shown for a moment before it gets its parent then stays a window of its own inside an
+        # OpenGL window (web view), which came up blank after a minimize (litsearch, 2026-12-14).
+        hwnd = int(handle.winId())
         value = ctypes.c_int(1 if dark else 0)
         dwm = ctypes.windll.dwmapi
         ok = False

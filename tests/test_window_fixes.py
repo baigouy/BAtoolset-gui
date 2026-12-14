@@ -194,3 +194,31 @@ def test_a_failing_fix_never_breaks_theming(qapp, monkeypatch):
 def test_set_dark_titlebar_without_a_native_window_does_nothing(qapp, windows):
     win = windows()                       # never shown: no native window
     assert wf.set_dark_titlebar(win, True) is False
+
+
+def test_theming_the_title_bar_never_makes_a_widget_native(qapp, monkeypatch, windows):
+    """2026-12-14, litsearch blank after a minimize: a button shown for a moment before getting its
+    parent stayed a native window inside the OpenGL window. The damage was done while the button
+    moved into its parent (WinIdChange with the window handle half gone)."""
+    import ctypes
+    from types import SimpleNamespace
+    sent = []
+    dwm = SimpleNamespace(DwmSetWindowAttribute=lambda hwnd, *a: sent.append(hwnd) or 0)
+    monkeypatch.setattr(wf, 'ctypes', SimpleNamespace(c_int=ctypes.c_int, byref=ctypes.byref,
+                                                      sizeof=ctypes.sizeof, windll=SimpleNamespace(dwmapi=dwm)))
+    monkeypatch.setattr(wf, '_native_windows', lambda app: True)
+    monkeypatch.setattr(wf, '_themer', None)
+    parent = windows()
+    parent.show()
+    themer = wf.install_titlebar_themer(qapp)
+    try:
+        button = QWidget()
+        button.show()                        # for a moment a window of its own
+        button.setParent(parent)
+        button.show()
+        qapp.processEvents()
+        assert sent                          # the themer did run
+        assert not button.testAttribute(QtCore.Qt.WidgetAttribute.WA_NativeWindow)
+    finally:
+        qapp.removeEventFilter(themer)
+        themer.deleteLater()
