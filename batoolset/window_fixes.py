@@ -206,8 +206,10 @@ class ScreenDragFix(QtCore.QAbstractNativeEventFilter):
         if (abs(round(widget.width() * dpr) - client.right) <= 2
                 and abs(round(widget.height() * dpr) - client.bottom) <= 2):
             return
-        logger.info('window content %dx%d does not fill its %dx%d area - resyncing',
-                    widget.width(), widget.height(), client.right, client.bottom)
+        # the content size in real pixels, at the scale Qt has now (may be the old screen's)
+        logger.info('window content %dx%d px (Qt scale %.2g) does not fill its %dx%d px area'
+                    ' - resyncing', round(widget.width() * dpr), round(widget.height() * dpr),
+                    dpr, client.right, client.bottom)
         kind = SIZE_MAXIMIZED if widget.isMaximized() else SIZE_RESTORED
         self._user32.SendMessageW(
             hwnd, WM_SIZE, kind, (client.bottom << 16) | (client.right & 0xFFFF))
