@@ -545,6 +545,24 @@ PALETTE_THEMES: dict = {
         HighlightedText='#ffffff', PlaceholderText='#8a7a6a', Light='#fffdf9',
         Midlight='#f4ece1', Dark='#ddd0bd', Mid='#c9b8a3', Shadow='#6b5a48',
         Disabled='#a39584'),
+    # White surfaces, near-black text and one clear blue: DudeMail's light look (from
+    # DudeMail, 2026-12-16), close to a web mail client's.
+    'paper': dict(
+        Window='#ffffff', WindowText='#202124', Base='#ffffff', AlternateBase='#f2f6fc',
+        ToolTipBase='#ffffff', ToolTipText='#202124', Text='#202124', Button='#f6f8fc',
+        ButtonText='#202124', BrightText='#d93025', Link='#1a73e8', Highlight='#1a73e8',
+        HighlightedText='#ffffff', PlaceholderText='#5f6368', Light='#ffffff',
+        Midlight='#f6f8fc', Dark='#c4c7cc', Mid='#e0e3e7', Shadow='#5f6368',
+        Disabled='#9aa0a6'),
+    # Its dark twin: near-black surfaces, soft pastel accents with dark text on them (a
+    # saturated blue on black is hard to read), DudeMail's dark look.
+    'night': dict(
+        Window='#202124', WindowText='#e8eaed', Base='#202124', AlternateBase='#28292c',
+        ToolTipBase='#202124', ToolTipText='#e8eaed', Text='#e8eaed', Button='#171717',
+        ButtonText='#e8eaed', BrightText='#f28b82', Link='#8ab4f8', Highlight='#8ab4f8',
+        HighlightedText='#202124', PlaceholderText='#9aa0a6', Light='#3c4043',
+        Midlight='#33353a', Dark='#171717', Mid='#3c4043', Shadow='#000000',
+        Disabled='#80868b'),
 }
 
 _TOOLTIP_QSS = 'QToolTip {{ color: {fg}; background-color: {bg}; border: 1px solid {border}; }}'
@@ -666,37 +684,44 @@ def _apply_theme(app: QApplication, name: str, *, font_size: int | None = None) 
 
     app.setStyleSheet(DARK_QSS if _active == 'dark' else WHITE_QSS)
 
-    CR  = QPalette.ColorRole
     pal = QPalette(_original_palette)   # no role left over from the previous theme
-    if _active == 'dark':
-        pal.setColor(CR.Window,          QColor("#1e1e2e"))
-        pal.setColor(CR.WindowText,      QColor("#cdd6f4"))
-        pal.setColor(CR.Base,            QColor("#181825"))
-        pal.setColor(CR.AlternateBase,   QColor("#1e1e2e"))
-        pal.setColor(CR.Text,            QColor("#cdd6f4"))
-        pal.setColor(CR.Button,          QColor("#313244"))
-        pal.setColor(CR.ButtonText,      QColor("#cdd6f4"))
-        pal.setColor(CR.Mid,             QColor("#45475a"))
-        pal.setColor(CR.Dark,            QColor("#585b70"))
-        pal.setColor(CR.Highlight,       QColor("#89b4fa"))
-        pal.setColor(CR.HighlightedText, QColor("#1e1e2e"))
-        pal.setColor(CR.ToolTipBase,     QColor("#181825"))
-        pal.setColor(CR.ToolTipText,     QColor("#cdd6f4"))
-    else:
-        pal.setColor(CR.Window,          QColor("#eff1f5"))
-        pal.setColor(CR.WindowText,      QColor("#4c4f69"))
-        pal.setColor(CR.Base,            QColor("#ffffff"))
-        pal.setColor(CR.AlternateBase,   QColor("#eff1f5"))
-        pal.setColor(CR.Text,            QColor("#4c4f69"))
-        pal.setColor(CR.Button,          QColor("#dce0e8"))
-        pal.setColor(CR.ButtonText,      QColor("#4c4f69"))
-        pal.setColor(CR.Mid,             QColor("#bcc0cc"))
-        pal.setColor(CR.Dark,            QColor("#9ca0b0"))
-        pal.setColor(CR.Highlight,       QColor("#1e66f5"))
-        pal.setColor(CR.HighlightedText, QColor("#ffffff"))
-        pal.setColor(CR.ToolTipBase,     QColor("#ffffff"))
-        pal.setColor(CR.ToolTipText,     QColor("#4c4f69"))
+    for role, colour in _STYLESHEET_PALETTES[_active].items():
+        pal.setColor(getattr(QPalette.ColorRole, role), QColor(colour))
     app.setPalette(pal)
+
+
+# The palette roles the two stylesheet themes set (their stylesheets draw the rest).
+_STYLESHEET_PALETTES = {
+    'dark': dict(Window='#1e1e2e', WindowText='#cdd6f4', Base='#181825', AlternateBase='#1e1e2e',
+                 Text='#cdd6f4', Button='#313244', ButtonText='#cdd6f4', Mid='#45475a',
+                 Dark='#585b70', Highlight='#89b4fa', HighlightedText='#1e1e2e',
+                 ToolTipBase='#181825', ToolTipText='#cdd6f4'),
+    'white': dict(Window='#eff1f5', WindowText='#4c4f69', Base='#ffffff', AlternateBase='#eff1f5',
+                  Text='#4c4f69', Button='#dce0e8', ButtonText='#4c4f69', Mid='#bcc0cc',
+                  Dark='#9ca0b0', Highlight='#1e66f5', HighlightedText='#ffffff',
+                  ToolTipBase='#ffffff', ToolTipText='#4c4f69'),
+}
+
+
+def theme_colours(name: str) -> dict:
+    """The colours of theme *name* as palette roles ('Window', 'Text', 'Highlight'...),
+    every theme_names() theme, without applying it: for an application that draws parts
+    itself in the theme's colours (DudeMail's mail list). Link, BrightText (errors),
+    PlaceholderText and Disabled are filled in for the themes that leave them out.
+    Unknown name: KeyError."""
+    name = (name or '').lower()
+    if name in PALETTE_THEMES:
+        colours = dict(PALETTE_THEMES[name])
+    elif name in _STYLESHEET_PALETTES:
+        colours = dict(_STYLESHEET_PALETTES[name])
+    else:
+        raise KeyError(f'no theme named {name!r}: one of {", ".join(theme_names())}')
+    dark = luminance(colours['Window']) < 0.2
+    colours.setdefault('Link', colours['Highlight'])
+    colours.setdefault('BrightText', _STATUS[dark]['danger'])
+    colours.setdefault('PlaceholderText', mix(colours['Text'], colours['Base'], 0.45))
+    colours.setdefault('Disabled', mix(colours['Text'], colours['Base'], 0.6))
+    return colours
 
 
 # ---------------------------------------------------------------------------

@@ -152,10 +152,28 @@ def test_switching_theme_leaves_nothing_of_the_previous_one(clean_theme):
 
 
 def test_theme_names_and_darkness():
-    assert set(theme.theme_names()) == {'dark', 'white', 'graphite', 'warm'}
-    assert theme.theme_is_dark('graphite') and theme.theme_is_dark('dark')
+    assert set(theme.theme_names()) == {'dark', 'white', 'graphite', 'warm', 'paper', 'night'}
+    assert theme.theme_is_dark('graphite') and theme.theme_is_dark('dark') and theme.theme_is_dark('night')
     assert not theme.theme_is_dark('warm') and not theme.theme_is_dark('white')
+    assert not theme.theme_is_dark('paper')
     assert not theme.theme_is_dark('default')
+
+
+@pytest.mark.parametrize('name', ['dark', 'white', 'graphite', 'warm', 'paper', 'night'])
+def test_theme_colours_give_every_theme_as_palette_roles(clean_theme, name):
+    """theme_colours (2026-12-16, for DudeMail's own drawing): the same colours apply_theme
+    puts in the palette, with the roles some themes leave out filled in."""
+    colours = theme.theme_colours(name)
+    for role in ('Window', 'WindowText', 'Base', 'AlternateBase', 'Text', 'Button', 'ButtonText',
+                 'Highlight', 'HighlightedText', 'Link', 'BrightText', 'PlaceholderText', 'Disabled'):
+        assert QColor(colours[role]).isValid(), role
+    theme.apply_theme(clean_theme, name)
+    p = clean_theme.palette()
+    for role in ('Window', 'Base', 'Text', 'Highlight', 'HighlightedText'):
+        assert p.color(getattr(CR, role)).name() == colours[role], role
+    assert theme.contrast(colours['BrightText'], colours['Base']) >= 3
+    with pytest.raises(KeyError):
+        theme.theme_colours('nonsense')
 
 
 # --- tokens: what a hosted widget (the chat panel) builds its look from -------------------

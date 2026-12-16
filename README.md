@@ -20,8 +20,11 @@ This installs `batoolset` (0.2.0 or later), PyQt6 and QtPy. It is used by
 ## Themes and Windows fixes for every Qt app
 
 `batoolset.theme` gives any Qt application its look: `apply_theme(app, name)`
-with `dark`, `white`, `graphite`, `warm` or `default`, `follow_system_theme`,
-and `tokens()` for widgets that match their host.
+with `dark`, `white`, `graphite`, `warm`, `paper`, `night` or `default`,
+`follow_system_theme`, and `tokens()` for widgets that match their host.
+`paper` (white, one clear blue) and `night` (near-black, soft pastel accents) are
+DudeMail's two looks (since 0.2.14). `theme_colours(name)` gives any theme's colours
+as palette roles without applying it, for an application that draws parts itself.
 
 On Windows, `apply_theme` also installs `batoolset.window_fixes` (since 0.2.13):
 
