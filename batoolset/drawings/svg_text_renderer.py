@@ -17,7 +17,7 @@ import re
 import xml.etree.ElementTree as ET
 
 from qtpy.QtCore import QByteArray, QPointF, QRectF, Qt
-from qtpy.QtGui import QColor, QFont, QFontMetricsF, QTransform
+from qtpy.QtGui import QColor, QFont, QFontMetricsF, QPaintEngine, QTransform
 from qtpy.QtSvg import QSvgRenderer
 
 from batoolset.drawings.pdf_svg_renderer import parse_transform
@@ -128,6 +128,16 @@ class TextAsTextRenderer(QSvgRenderer):
     def text_runs(self):
         return [(r[0], r[1], r[2]) for r in self._texts]
 
+    def missing_fonts(self):
+        """The families of this text that are not installed (Qt would draw another font)."""
+        from qtpy.QtGui import QFontDatabase
+        try:
+            known = {f.lower() for f in QFontDatabase.families()}
+        except TypeError:                                    # Qt 5: not static
+            known = {f.lower() for f in QFontDatabase().families()}
+        return sorted({_family(r[3].get("font-family")) for r in self._texts
+                       if _family(r[3].get("font-family")).lower() not in known})
+
     def setAspectRatioMode(self, mode):
         super().setAspectRatioMode(mode)
         self._inner.setAspectRatioMode(mode)
@@ -152,12 +162,16 @@ class TextAsTextRenderer(QSvgRenderer):
         device = painter.device()
         dpi = device.logicalDpiY() if device is not None and device.logicalDpiY() > 0 else 72
         world = painter.worldTransform()
+        # Qt rounds a font to whole units: 7 pt came out as 7.2. In a PDF it is set 20 times
+        # larger under a scale of 1/20 (editors show the resulting size).
+        engine = painter.paintEngine()
+        big = 20.0 if engine is not None and engine.type() == QPaintEngine.Type.Pdf else 1.0
         for text, x, y, st, t in self._texts:
             size = _f(st.get("font-size"), 10.0)
             if size <= 0:
                 continue
             font = QFont(_family(st.get("font-family")))
-            font.setPointSizeF(size * 72.0 / dpi)        # 1 SVG unit = 1 device pixel here
+            font.setPointSizeF(big * size * 72.0 / dpi)  # 1 SVG unit = 1 device pixel here
             weight = (st.get("font-weight") or "").lower()
             font.setBold(weight in ("bold", "bolder") or _f(weight, 400) >= 600)
             font.setItalic((st.get("font-style") or "").lower() in ("italic", "oblique"))
@@ -166,10 +180,10 @@ class TextAsTextRenderer(QSvgRenderer):
             width = QFontMetricsF(font, device).horizontalAdvance(text) if anchor != "start" else 0.0
             shift = width / 2.0 if anchor == "middle" else width if anchor == "end" else 0.0
             painter.save()
-            painter.setWorldTransform(t * to_target * world)
+            painter.setWorldTransform(QTransform.fromScale(1.0 / big, 1.0 / big) * t * to_target * world)
             painter.setFont(font)
             painter.setPen(_color(st.get("fill"), opacity))
-            painter.drawText(QPointF(x - shift, y), text)
+            painter.drawText(QPointF(x * big - shift, y * big), text)
             painter.restore()
 
 

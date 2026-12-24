@@ -418,6 +418,8 @@ class Image2D(Rectangle2D):
     # When True (editable PowerPoint / Illustrator export), Matplotlib plots are
     # exported with their text as real text (svg.fonttype 'none') instead of
     # glyph outlines, so tick labels and axis titles stay editable there.
+    # 'same look' (PDF and SVG exports): only for plots whose fonts are all installed;
+    # the others keep their outlines, or another font would be drawn in their place.
     _export_editable_text = False
 
     # min = None, max = None,
@@ -2426,6 +2428,17 @@ class Image2D(Rectangle2D):
                     # the plot's text drawn as text (editable PowerPoint / Illustrator)
                     from batoolset.drawings.svg_text_renderer import make_text_renderer
                     renderer = make_text_renderer(data, make_renderer=_make_svg_renderer)
+                    if renderer is not None and Image2D._export_editable_text == 'same look' \
+                            and renderer.missing_fonts():
+                        renderer = None
+                        Image2D._export_editable_text = False
+                        try:
+                            buf = self._toBuffer(bufferType='svg', apply_publication=bool(
+                                getattr(self, 'publication_style', False)))
+                            data = buf.read()
+                            buf.close()
+                        finally:
+                            Image2D._export_editable_text = 'same look'
                     if renderer is not None:
                         renderer.setAspectRatioMode(Qt.AspectRatioMode.KeepAspectRatio)
                 self.renderer = renderer if renderer is not None else _make_svg_renderer(data)

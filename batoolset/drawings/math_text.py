@@ -244,16 +244,61 @@ def _log_failure(fmt):
 _OWNER_CACHE = {}      # id(owner) -> (weakref to owner, key, typeset document)
 
 
-def typeset_for(owner, doc: QTextDocument) -> QTextDocument:
+def true_size(doc: QTextDocument) -> QTextDocument:
+    """A copy of *doc* whose point sizes are points on the page. A figure has 72 units per
+    inch, but Qt lays text out at the screen's 96: a 9 pt label printed at 12 pt and the
+    journal checks read the 9 (user, 2026-12-24). The copy is drawn and measured; *doc*
+    keeps the sizes as stated, which is what is saved, shown and edited."""
+    from qtpy.QtGui import QImage
+    k = 72.0 / (QImage(1, 1, QImage.Format.Format_ARGB32).logicalDpiY() or 72)
+    out = doc.clone()
+    out.setDocumentMargin(doc.documentMargin())
+    out.setDefaultTextOption(doc.defaultTextOption())
+    if abs(k - 1.0) < 1e-6:                                  # macOS: already 72
+        return out
+    base = QFont(doc.defaultFont())
+    if base.pointSizeF() > 0:
+        base.setPointSizeF(base.pointSizeF() * k)
+        out.setDefaultFont(base)
+    spans = []
+    block = out.begin()
+    while block.isValid():
+        size = block.charFormat().fontPointSize()            # an empty line keeps its height
+        if size > 0:
+            spans.append((block.position(), None, size))
+        it = block.begin()
+        while not it.atEnd():
+            piece = it.fragment()
+            size = piece.charFormat().fontPointSize()
+            if size > 0:
+                spans.append((piece.position(), piece.position() + piece.length(), size))
+            it += 1
+        block = block.next()
+    for start, end, size in spans:
+        fmt = QTextCharFormat()
+        fmt.setFontPointSize(size * k)
+        cursor = QTextCursor(out)
+        cursor.setPosition(start)
+        if end is None:
+            cursor.mergeBlockCharFormat(fmt)
+        else:
+            cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+            cursor.mergeCharFormat(fmt)
+    out.adjustSize()
+    return out
+
+
+def typeset_for(owner, doc: QTextDocument, on_page=False) -> QTextDocument:
     """typeset(doc), cached per *owner* (a label or text box) until *doc*
     changes. The cache lives here, not on the owner, so it is never saved
-    with the figure nor copied with the shape."""
+    with the figure nor copied with the shape. *on_page*: at its true size on a page of
+    72 units per inch (true_size)."""
     import weakref
-    key = (id(doc), doc.revision(), doc.defaultFont().toString())
+    key = (id(doc), doc.revision(), doc.defaultFont().toString(), on_page)
     entry = _OWNER_CACHE.get(id(owner))
     if entry is not None and entry[0]() is owner and entry[1] == key:
         return entry[2]
-    out = typeset(doc)
+    out = typeset(true_size(doc) if on_page else doc)
     try:
         ref = weakref.ref(owner, lambda _r, k=id(owner): _OWNER_CACHE.pop(k, None))
     except TypeError:

@@ -104,13 +104,13 @@ class TAText2D(Rectangle2D):
         #     self.setY(y)
 
     def _layout_doc(self):
-        """The document that is drawn and measured: self.doc with its $…$
-        typeset as maths (batoolset.drawings.math_text), or self.doc itself.
+        """The document that is drawn and measured: a copy of self.doc at its true
+        size on the page, its $…$ typeset as maths (batoolset.drawings.math_text).
         self.doc keeps the raw text: it is what is saved and edited."""
         # (cached in math_text, never on self: self is saved and copied)
         try:
             from batoolset.drawings.math_text import typeset_for
-            return typeset_for(self, self.doc)
+            return typeset_for(self, self.doc, on_page=True)
         except Exception:
             logger.error('could not typeset the maths in "' + self.doc.toPlainText() + '"')
             return self.doc
