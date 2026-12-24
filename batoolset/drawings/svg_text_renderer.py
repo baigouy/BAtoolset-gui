@@ -70,6 +70,40 @@ def _color(value, opacity):
     return c
 
 
+def _font(st):
+    """The font of a text style, without its size."""
+    font = QFont(_family(st.get("font-family")))
+    weight = (st.get("font-weight") or "").lower()
+    font.setBold(weight in ("bold", "bolder") or _f(weight, 400) >= 600)
+    font.setItalic((st.get("font-style") or "").lower() in ("italic", "oblique"))
+    return font
+
+
+_GREEK = re.compile("[\\s\u00b5\u0370-\u03ff]+")
+
+
+def _joined_style(a, b):
+    """The style of runs *a* and *b* written as one string, or None when they look different
+    (an italic gene name in roman text). A space takes the style of its neighbour, and so does
+    a Greek letter that mathtext made italic: 'Length ($\\mu$m)' stays one editable string."""
+    if any(a[3].get(k) != b[3].get(k) for k in ("font-size", "fill", "opacity", "fill-opacity")):
+        return None
+    fa, fb = _font(a[3]), _font(b[3])
+    if (fa.family(), fa.bold(), fa.italic()) == (fb.family(), fb.bold(), fb.italic()):
+        return a[3]
+    for run, font, other in ((b, fb, a), (a, fa, b)):
+        if not run[0].strip() or (font.italic() and _GREEK.fullmatch(run[0])):
+            return other[3]
+    return None
+
+
+def _end_of(run):
+    """Where a run ends, in x: a <tspan> without its own x goes on from there."""
+    font = _font(run[3])
+    font.setPixelSize(100)
+    return run[1] + QFontMetricsF(font).horizontalAdvance(run[0]) * _f(run[3].get("font-size"), 10.0) / 100.0
+
+
 def _runs_of(text_el, style, transform):
     """[(text, x, y, style, transform)] for a <text> element and its tspans."""
     runs = []
@@ -83,6 +117,8 @@ def _runs_of(text_el, style, transform):
         st = _style(span, style)
         x = _f(span.get("x"), own_x)
         y = _f(span.get("y"), own_y)
+        if runs and span.get("x") is None and span.get("y") is None and st.get("text-anchor", "start") == "start":
+            x, y = _end_of(runs[-1]), runs[-1][2]
         if span.text:
             runs.append([span.text.replace("\xa0", " "), x, y, st, transform])
     # mathtext writes its glyphs in drawing order, not reading order
@@ -90,10 +126,13 @@ def _runs_of(text_el, style, transform):
     merged = []
     for run in runs:
         prev = merged[-1] if merged else None
+        style = None
         if (prev is not None and abs(prev[2] - run[2]) < 1e-6 and prev[4] == run[4]
-                and prev[3].get("font-size") == run[3].get("font-size")
                 and prev[3].get("text-anchor", "start") == "start"):
+            style = _joined_style(prev, run)
+        if style is not None:
             prev[0] += run[0]
+            prev[3] = style
         else:
             merged.append(run)
     return merged
@@ -170,11 +209,8 @@ class TextAsTextRenderer(QSvgRenderer):
             size = _f(st.get("font-size"), 10.0)
             if size <= 0:
                 continue
-            font = QFont(_family(st.get("font-family")))
+            font = _font(st)
             font.setPointSizeF(big * size * 72.0 / dpi)  # 1 SVG unit = 1 device pixel here
-            weight = (st.get("font-weight") or "").lower()
-            font.setBold(weight in ("bold", "bolder") or _f(weight, 400) >= 600)
-            font.setItalic((st.get("font-style") or "").lower() in ("italic", "oblique"))
             opacity = _f(st.get("opacity"), 1.0) * _f(st.get("fill-opacity"), 1.0)
             anchor = st.get("text-anchor", "start")
             width = QFontMetricsF(font, device).horizontalAdvance(text) if anchor != "start" else 0.0

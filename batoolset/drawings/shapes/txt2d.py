@@ -249,6 +249,8 @@ class TAText2D(Rectangle2D):
             if getattr(self, '_latex_hide', False):
                 return
             painter.save()
+            if self.opacity is not None:
+                painter.setOpacity(painter.opacity() * self.opacity)
 
             # transform = QTransform()
             # transform.rotate(0)  # Rotate 45 degrees clockwise
@@ -365,9 +367,6 @@ class TAText2D(Rectangle2D):
             # self.doc.drawContents(painter)
             # if True: #TODO remove that debug only
             #     painter.drawRect(rect_to_plot)
-
-            # if self.opacity is not None:
-            # painter.setOpacity(self.opacity)
 
             # if False:
             painter.translate(rect_to_plot.x(), rect_to_plot.y())

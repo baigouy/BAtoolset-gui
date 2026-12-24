@@ -45,6 +45,25 @@ logger = TA_logger()
 __DEBUG_NORMALIZATION__ = False
 
 
+_UNIT_IN_UM = {'nm': 1e-3, 'nanometer': 1e-3, 'nanometre': 1e-3, 'mm': 1e3, 'millimeter': 1e3, 'millimetre': 1e3,
+               'cm': 1e4, 'centimeter': 1e4, 'centimetre': 1e4, 'm': 1e6, 'meter': 1e6, 'metre': 1e6}
+
+
+def _tiff_unit_in_um(filename):
+    """How many µm the length unit of an ImageJ TIFF is; 1 for µm, for no unit and for any
+    other file. The reader gives its pixel size as the bare number: 65 nm/px was taken for
+    65 µm/px, and every scale bar was 1000 times wrong."""
+    if not isinstance(filename, str) or not filename.lower().endswith(('.tif', '.tiff')):
+        return 1.0
+    try:
+        import tifffile
+        with tifffile.TiffFile(filename) as tif:
+            unit = str((tif.imagej_metadata or {}).get('unit') or '')
+    except Exception:
+        return 1.0
+    return _UNIT_IN_UM.get(unit.strip().lower(), 1.0)
+
+
 def _flat_level(value, dtype):
     """The uint8 grey of a uniform image (min == max, nothing to stretch): its
     value on the dtype's own scale. A flat image was drawn black whatever its
@@ -751,7 +770,10 @@ class Image2D(Rectangle2D):
 
     def get_px_to_unit_conversion_factor_from_metadata(self):
         try:
-            self.px_to_unit_conversion_factor = self.img.metadata['vx']
+            vx = self.img.metadata['vx']
+            if vx and not getattr(self, 'custom_loading_script', None):
+                vx = vx * _tiff_unit_in_um(self.filename)
+            self.px_to_unit_conversion_factor = vx
         except Exception:
             self.px_to_unit_conversion_factor = 0
             # print()
